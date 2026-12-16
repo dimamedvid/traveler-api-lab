@@ -1,0 +1,14 @@
+# Налаштування для розробки (поверх основного файлу):
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+# Код з ./src підключається в контейнер, nodemon перезапускає сервер при змінах.
+services:
+  # API в режимі розробки
+  web:
+    build:
+      target: dev
+    image: traveler-api:dev
+    environment:
+      NODE_ENV: development
+    read_only: false
+    volumes:
+      - ./src:/app/src:ro
