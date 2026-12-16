@@ -1,0 +1,112 @@
+# Traveler API: повний стек (API + PostgreSQL)
+# Запуск: створити .env (див. .env.example) і виконати
+#   docker compose up --build
+# Паролі та імена береться тільки з .env, у цьому файлі їх немає.
+name: traveler_api
+
+services:
+  # База даних PostgreSQL 18. Схема створюється з docs/schema.sql при першому запуску
+  postgres:
+    image: postgres:18-alpine
+    container_name: traveler_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?DB_NAME is not set in .env}
+      POSTGRES_USER: ${DB_USER:?DB_USER is not set in .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set in .env}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8"
+    volumes:
+      # іменований том, дані не зникають після docker compose down
+      - pgdata:/var/lib/postgresql
+      # скрипти з docker-entrypoint-initdb.d виконуються тільки на порожній БД
+      - ./docs/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+    ports:
+      # 5433 на хості, щоб не конфліктувати з локальним PostgreSQL на 5432
+      - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
+    networks:
+      - traveler_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+
+  # Traveler API (Node.js + Express), образ збирається з Dockerfile
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: traveler-api:latest
+    container_name: traveler_api
+    restart: unless-stopped
+    # tini як PID 1, щоб контейнер нормально зупинявся по SIGTERM
+    init: true
+    environment:
+      # підключення до БД всередині мережі compose (ім'я сервісу postgres)
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      NODE_ENV: production
+      PORT: 4567
+    ports:
+      - "${APP_PORT:-4567}:4567"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - traveler_network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:4567/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    # файлову систему контейнера змінювати не можна, тільки /tmp
+    read_only: true
+    tmpfs:
+      - /tmp
+
+volumes:
+  # дані PostgreSQL
+  pgdata:
+
+networks:
+  traveler_network:
+    driver: bridge
