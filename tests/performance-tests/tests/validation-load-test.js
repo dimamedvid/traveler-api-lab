@@ -79,9 +79,12 @@ export const options = {
     // Сценарій 1: Валідація Travel Plans
     // ========================================
     travel_plan_validation: {
-      executor: 'constant-vus',
+      executor: 'constant-arrival-rate',
       exec: 'testTravelPlanValidation',
-      vus: 20,
+      rate: 10,
+      timeUnit: '1s',
+      preAllocatedVUs: 20,
+      maxVUs: 100,
       duration: '10m',
     },
 
@@ -89,9 +92,12 @@ export const options = {
     // Сценарій 2: Валідація Locations
     // ========================================
     location_validation: {
-      executor: 'constant-vus',
+      executor: 'constant-arrival-rate',
       exec: 'testLocationValidation',
-      vus: 20,
+      rate: 10,
+      timeUnit: '1s',
+      preAllocatedVUs: 20,
+      maxVUs: 100,
       duration: '10m',
       startTime: '5s',
     },
@@ -100,9 +106,12 @@ export const options = {
     // Сценарій 3: Базова лінія (валідні дані)
     // ========================================
     valid_baseline: {
-      executor: 'constant-vus',
+      executor: 'constant-arrival-rate',
       exec: 'testValidBaseline',
-      vus: 10,
+      rate: 5,
+      timeUnit: '1s',
+      preAllocatedVUs: 10,
+      maxVUs: 50,
       duration: '10m',
       startTime: '10s',
     },

@@ -79,30 +79,34 @@ export const options = {
     // Сценарій 1: READERS (80% навантаження)
     // ========================================
     readers: {
-      executor: 'ramping-vus',
+      executor: 'ramping-arrival-rate',
+      startRate: 0,
+      timeUnit: '1s',
+      preAllocatedVUs: 30,
+      maxVUs: 300,
       exec: 'readHeavyPath',
-      startVUs: 0,
       stages: [
-        { duration: '2m', target: 60 },   // Ramp-up до 60 читачів
-        { duration: '8m', target: 60 },   // Стабільне читання
+        { duration: '2m', target: 20 },   // Ramp-up до 20 нових сесій читачів за секунду
+        { duration: '8m', target: 20 },   // Стабільне читання
         { duration: '2m', target: 0 },    // Ramp-down
       ],
-      gracefulRampDown: '30s',
     },
 
     // ========================================
     // Сценарій 2: WRITERS (20% навантаження)
     // ========================================
     writers: {
-      executor: 'ramping-vus',
+      executor: 'ramping-arrival-rate',
+      startRate: 0,
+      timeUnit: '1s',
+      preAllocatedVUs: 30,
+      maxVUs: 300,
       exec: 'writeHeavyPath',
-      startVUs: 0,
       stages: [
-        { duration: '2m', target: 15 },   // Ramp-up до 15 авторів
-        { duration: '8m', target: 15 },   // Стабільний запис
+        { duration: '2m', target: 5 },   // Ramp-up до 5 нових сесій авторів за секунду
+        { duration: '8m', target: 5 },   // Стабільний запис
         { duration: '2m', target: 0 },    // Ramp-down
       ],
-      gracefulRampDown: '30s',
       startTime: '30s', // Починаємо після того як readers створять дані
     },
   },

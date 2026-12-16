@@ -59,11 +59,20 @@ import {
 // ============================================================================
 
 export const options = {
-  stages: [
-    { duration: '2m', target: 30 },  // Ramp-up до 30 користувачів
-    { duration: '8m', target: 30 },  // Стабільне навантаження
-    { duration: '2m', target: 0 },   // Ramp-down
-  ],
+  scenarios: {
+    locations: {
+      executor: 'ramping-arrival-rate',
+      startRate: 0,
+      timeUnit: '1s',
+      preAllocatedVUs: 30,
+      maxVUs: 200,
+      stages: [
+        { duration: '2m', target: 8 },   // наростання до 8 ітерацій/с
+        { duration: '8m', target: 8 },   // утримання
+        { duration: '2m', target: 0 },   // зниження
+      ],
+    },
+  },
 
   thresholds: {
     ...DEFAULT_THRESHOLDS,

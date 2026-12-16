@@ -82,30 +82,34 @@ export const options = {
     // Сценарій 1: INTENSIVE WRITERS (80%)
     // ========================================
     intensive_writers: {
-      executor: 'ramping-vus',
+      executor: 'ramping-arrival-rate',
+      startRate: 0,
+      timeUnit: '1s',
+      preAllocatedVUs: 30,
+      maxVUs: 300,
       exec: 'intensiveWritePath',
-      startVUs: 0,
       stages: [
-        { duration: '2m', target: 50 },   // Швидкий ramp-up
-        { duration: '8m', target: 50 },   // Інтенсивний запис
+        { duration: '2m', target: 17 },   // Швидкий ramp-up
+        { duration: '8m', target: 17 },   // Інтенсивний запис
         { duration: '2m', target: 0 },    // Ramp-down
       ],
-      gracefulRampDown: '30s',
     },
 
     // ========================================
     // Сценарій 2: LIGHT READERS (20%)
     // ========================================
     light_readers: {
-      executor: 'ramping-vus',
+      executor: 'ramping-arrival-rate',
+      startRate: 0,
+      timeUnit: '1s',
+      preAllocatedVUs: 30,
+      maxVUs: 300,
       exec: 'lightReadPath',
-      startVUs: 0,
       stages: [
-        { duration: '2m', target: 12 },   // Невелике читання
-        { duration: '8m', target: 12 },   
+        { duration: '2m', target: 4 },   // Невелике читання
+        { duration: '8m', target: 4 },   
         { duration: '2m', target: 0 },
       ],
-      gracefulRampDown: '30s',
       startTime: '10s',
     },
   },

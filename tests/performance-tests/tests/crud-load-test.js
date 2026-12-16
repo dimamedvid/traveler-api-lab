@@ -51,11 +51,20 @@ import {
 
 export const options = {
   // Профіль навантаження: поступове зростання → стабільний стан → зменшення
-  stages: [
-    { duration: '2m', target: 50 },  // Ramp-up: 0 → 50 VUs за 2 хвилини
-    { duration: '5m', target: 50 },  // Steady: 50 VUs протягом 5 хвилин
-    { duration: '2m', target: 0 },   // Ramp-down: 50 → 0 VUs за 2 хвилини
-  ],
+  scenarios: {
+    crud: {
+      executor: 'ramping-arrival-rate',
+      startRate: 0,
+      timeUnit: '1s',
+      preAllocatedVUs: 50,
+      maxVUs: 300,
+      stages: [
+        { duration: '2m', target: 10 },  // наростання до 10 ітерацій/с
+        { duration: '5m', target: 10 },  // утримання
+        { duration: '2m', target: 0 },   // зниження
+      ],
+    },
+  },
 
   // Пороги продуктивності
   thresholds: {

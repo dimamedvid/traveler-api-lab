@@ -59,11 +59,16 @@ import {
 
 export const options = {
   // Дуже помірне навантаження - лише перевірка функціональності
-  stages: [
-    { duration: '5s', target: 2 },   // Warm-up
-    { duration: '10s', target: 5 },    // Stable load
-    { duration: '5s', target: 0 },   // Cool-down
-  ],
+  scenarios: {
+    smoke: {
+      executor: 'constant-arrival-rate',
+      rate: 1,              // 1 нова сесія за секунду
+      timeUnit: '1s',
+      duration: '30s',
+      preAllocatedVUs: 10,
+      maxVUs: 30,
+    },
+  },
 
   // М'які пороги - головне щоб працювало
   thresholds: {
