@@ -7,11 +7,13 @@
 set -euo pipefail
 
 : "${SYNC_STANDBY_NAMES:=FIRST 1 (replica1)}"
+# on: репліка записала WAL на диск; remote_apply: репліка вже застосувала зміни,
+# тобто SELECT на репліці одразу бачить новий запис
+: "${SYNC_COMMIT:=on}"
 
 psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-  -v names="$SYNC_STANDBY_NAMES" <<'EOF'
+  -v names="$SYNC_STANDBY_NAMES" -v mode="$SYNC_COMMIT" <<'EOF'
 ALTER SYSTEM SET synchronous_standby_names = :'names';
--- on: master чекає, поки репліка запише WAL на диск
-ALTER SYSTEM SET synchronous_commit = 'on';
+ALTER SYSTEM SET synchronous_commit = :'mode';
 EOF
-echo "synchronous replication enabled: $SYNC_STANDBY_NAMES"
+echo "synchronous replication enabled: $SYNC_STANDBY_NAMES, synchronous_commit=$SYNC_COMMIT"
