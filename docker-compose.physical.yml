@@ -1,0 +1,36 @@
+# Фізична (streaming) реплікація замість логічної.
+# Запуск поверх основного файлу (репліку треба створювати з нуля):
+#   docker compose down -v
+#   docker compose -f docker-compose.yml -f docker-compose.physical.yml up -d --build
+services:
+  # Master: для фізичної реплікації достатньо wal_level=replica
+  postgres:
+    command:
+      - "postgres"
+      - "-c"
+      - "listen_addresses=*"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "max_wal_senders=10"
+      - "-c"
+      - "hot_standby=on"
+
+  # Репліка: не робимо initdb і не створюємо схему,
+  # а копіюємо весь кластер master через pg_basebackup.
+  # Схема і всі DDL зміни приходять з master разом з WAL.
+  postgres_sub:
+    entrypoint: ["bash", "/standby-entrypoint.sh"]
+    command:
+      - "postgres"
+      - "-c"
+      - "hot_standby=on"
+      - "-c"
+      - "hot_standby_feedback=on"
+    environment:
+      REPLICA_NAME: replica1
+    volumes: !override
+      - pgdata_replica:/var/lib/postgresql
+      - ./db/replications/physical/standby-entrypoint.sh:/standby-entrypoint.sh:ro
