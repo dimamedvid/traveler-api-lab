@@ -2,6 +2,7 @@
 # Запускається один раз при ініціалізації порожньої бази (docker-entrypoint-initdb.d).
 # Спочатку схема з /docker-entrypoint-migrations, потім налаштування реплікації
 # з /docker-entrypoint-replications (publisher або subscriber, залежно від сервісу).
+# /docker-entrypoint-extra необов'язковий, туди override файли додають свої скрипти.
 set -euo pipefail
 
 run_dir() {
@@ -20,3 +21,4 @@ run_dir() {
 
 run_dir "/docker-entrypoint-migrations"
 run_dir "/docker-entrypoint-replications"
+run_dir "/docker-entrypoint-extra"

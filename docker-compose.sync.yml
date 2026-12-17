@@ -1,0 +1,12 @@
+# Синхронна фізична реплікація. Використовується разом з docker-compose.physical.yml:
+#   docker compose down -v
+#   docker compose -f docker-compose.yml -f docker-compose.physical.yml -f docker-compose.sync.yml up -d --build
+# Master підтверджує COMMIT тільки після того, як репліка отримала і записала WAL.
+services:
+  postgres:
+    environment:
+      # репліки, які мають підтверджувати запис (application_name з standby-entrypoint.sh)
+      SYNC_STANDBY_NAMES: "FIRST 1 (replica1)"
+    volumes:
+      # додатковий init скрипт, який вмикає синхронний режим
+      - ./db/replications/sync:/docker-entrypoint-extra:ro
