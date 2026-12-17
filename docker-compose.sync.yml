@@ -6,7 +6,8 @@ services:
   postgres:
     environment:
       # репліки, які мають підтверджувати запис (application_name з standby-entrypoint.sh)
-      SYNC_STANDBY_NAMES: "FIRST 1 (replica1)"
+      # FIRST 1: синхронна replica1, а replica2 замінить її, якщо replica1 впаде
+      SYNC_STANDBY_NAMES: "FIRST 1 (replica1, replica2)"
     volumes:
       # додатковий init скрипт, який вмикає синхронний режим
       - ./db/replications/sync:/docker-entrypoint-extra:ro

@@ -21,3 +21,7 @@ services:
   postgres_sub:
     ports:
       - "127.0.0.1:${DB_REPLICA_HOST_PORT:-55432}:5432"
+
+  postgres_sub2:
+    ports:
+      - "127.0.0.1:${DB_REPLICA2_HOST_PORT:-55433}:5432"

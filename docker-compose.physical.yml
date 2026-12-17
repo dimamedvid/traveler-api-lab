@@ -29,8 +29,19 @@ services:
       - "hot_standby=on"
       - "-c"
       - "hot_standby_feedback=on"
-    environment:
-      REPLICA_NAME: replica1
     volumes: !override
       - pgdata_replica:/var/lib/postgresql
+      - ./db/replications/physical/standby-entrypoint.sh:/standby-entrypoint.sh:ro
+
+  # друга репліка, так само через pg_basebackup (REPLICA_NAME=replica2 з основного файлу)
+  postgres_sub2:
+    entrypoint: ["bash", "/standby-entrypoint.sh"]
+    command:
+      - "postgres"
+      - "-c"
+      - "hot_standby=on"
+      - "-c"
+      - "hot_standby_feedback=on"
+    volumes: !override
+      - pgdata_replica2:/var/lib/postgresql
       - ./db/replications/physical/standby-entrypoint.sh:/standby-entrypoint.sh:ro

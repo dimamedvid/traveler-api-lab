@@ -8,7 +8,7 @@ name: traveler_api
 x-postgres-common: &postgres-common
   image: postgres:18-alpine
   restart: unless-stopped
-  environment:
+  environment: &postgres-env
     POSTGRES_DB: ${DB_NAME:?DB_NAME is not set in .env}
     POSTGRES_USER: ${DB_USER:?DB_USER is not set in .env}
     POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set in .env}
@@ -77,12 +77,32 @@ services:
     # порти бази назовні не відкриваємо, API ходить до неї всередині мережі compose.
     # Для розробки порти є в docker-compose.dev.yml (тільки 127.0.0.1)
 
-  # Subscriber (репліка). Отримує зміни з master через логічну реплікацію
+  # Subscriber (репліка 1). Отримує зміни з master через логічну реплікацію
   postgres_sub:
     <<: *postgres-common
     container_name: traveler_db_replica
+    environment:
+      <<: *postgres-env
+      # ім'я репліки: з нього складаються назви підписки і слота на master
+      REPLICA_NAME: replica1
     volumes:
       - pgdata_replica:/var/lib/postgresql
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/replications/subscriber:/docker-entrypoint-replications:ro
+      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Subscriber (репліка 2). Така сама, як перша, тільки інше ім'я і том
+  postgres_sub2:
+    <<: *postgres-common
+    container_name: traveler_db_replica2
+    environment:
+      <<: *postgres-env
+      REPLICA_NAME: replica2
+    volumes:
+      - pgdata_replica2:/var/lib/postgresql
       - ./db/migrations:/docker-entrypoint-migrations:ro
       - ./db/replications/subscriber:/docker-entrypoint-replications:ro
       - ./db/replications/common:/docker-entrypoint-initdb.d:ro
@@ -147,8 +167,9 @@ services:
 volumes:
   # дані PostgreSQL (master)
   pgdata:
-  # дані репліки
+  # дані реплік
   pgdata_replica:
+  pgdata_replica2:
 
 networks:
   traveler_network:
