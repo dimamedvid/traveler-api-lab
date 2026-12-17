@@ -38,7 +38,8 @@ x-postgres-common: &postgres-common
   networks:
     - traveler_network
   healthcheck:
-    test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    # через TCP, бо під час ініціалізації тимчасовий сервер слухає тільки сокет
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
     interval: 10s
     timeout: 5s
     retries: 5
@@ -110,6 +111,53 @@ services:
       postgres:
         condition: service_healthy
 
+  # PgCat: пул з'єднань і балансування між базами.
+  # API підключається сюди, а не до бази напряму. PgCat розбирає SQL:
+  # SELECT розподіляє між репліками, запис відправляє на master.
+  pgcat:
+    image: ghcr.io/postgresml/pgcat:latest
+    container_name: traveler_pgcat
+    restart: unless-stopped
+    entrypoint: ["bash", "/entrypoint.sh"]
+    environment:
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      PGCAT_ADMIN_USER: ${PGCAT_ADMIN_USER:?PGCAT_ADMIN_USER is not set in .env}
+      PGCAT_ADMIN_PASSWORD: ${PGCAT_ADMIN_PASSWORD:?PGCAT_ADMIN_PASSWORD is not set in .env}
+    volumes:
+      - ./pgcat/entrypoint.sh:/entrypoint.sh:ro
+      - ./pgcat/pgcat.toml.template:/pgcat.toml.template:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres_sub:
+        condition: service_healthy
+      postgres_sub2:
+        condition: service_healthy
+    networks:
+      - traveler_network
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/6432"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
   # Traveler API (Node.js + Express), образ збирається з Dockerfile
   web:
     build:
@@ -122,9 +170,10 @@ services:
     # tini як PID 1, щоб контейнер нормально зупинявся по SIGTERM
     init: true
     environment:
-      # підключення до БД всередині мережі compose (ім'я сервісу postgres)
-      DB_HOST: postgres
-      DB_PORT: 5432
+      # API ходить до бази через pgcat. Щоб підключитись напряму до master,
+      # у .env можна задати APP_DB_HOST=postgres і APP_DB_PORT=5432
+      DB_HOST: ${APP_DB_HOST:-pgcat}
+      DB_PORT: ${APP_DB_PORT:-6432}
       DB_NAME: ${DB_NAME}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
@@ -135,6 +184,8 @@ services:
       - "127.0.0.1:${APP_PORT:-4567}:4567"
     depends_on:
       postgres:
+        condition: service_healthy
+      pgcat:
         condition: service_healthy
     networks:
       - traveler_network

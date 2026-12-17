@@ -1,0 +1,47 @@
+# Налаштування PgCat. Це шаблон: значення ${...} підставляє pgcat/entrypoint.sh
+# зі змінних оточення, тому паролів у файлі немає.
+
+[general]
+host = "0.0.0.0"
+port = 6432
+enable_prometheus_exporter = false
+connect_timeout = 5000
+idle_timeout = 30000
+healthcheck_timeout = 1000
+healthcheck_delay = 30000
+shutdown_timeout = 10000
+# якщо сервер не відповідає, його виключають з балансування на 60 с
+ban_time = 60
+log_client_connections = false
+log_client_disconnections = false
+worker_threads = 4
+admin_username = "${PGCAT_ADMIN_USER}"
+admin_password = "${PGCAT_ADMIN_PASSWORD}"
+
+[pools.${DB_NAME}]
+# з'єднання з базою видається клієнту на одну транзакцію
+pool_mode = "transaction"
+# запити розподіляються між репліками випадково
+load_balancing_mode = "random"
+default_role = "any"
+# PgCat сам розбирає SQL: SELECT іде на репліки, INSERT/UPDATE/DELETE на master
+query_parser_enabled = true
+query_parser_read_write_splitting = true
+# читання тільки з реплік, master тільки для запису
+primary_reads_enabled = false
+prepared_statements_cache_size = 500
+sharding_function = "pg_bigint_hash"
+
+[pools.${DB_NAME}.users.0]
+username = "${DB_USER}"
+password = "${DB_PASSWORD}"
+pool_size = 20
+statement_timeout = 0
+
+[pools.${DB_NAME}.shards.0]
+servers = [
+  ["postgres", 5432, "primary"],
+  ["postgres_sub", 5432, "replica"],
+  ["postgres_sub2", 5432, "replica"],
+]
+database = "${DB_NAME}"
