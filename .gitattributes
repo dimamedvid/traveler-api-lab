@@ -1,0 +1,5 @@
+# скрипти для контейнерів Linux мають бути з LF
+*.sh text eol=lf
+*.sql text eol=lf
+*.toml text eol=lf
+*.conf text eol=lf

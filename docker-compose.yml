@@ -1,54 +1,90 @@
-# Traveler API: повний стек (API + PostgreSQL)
+# Traveler API: повний стек (API + PostgreSQL master + репліка)
 # Запуск: створити .env (див. .env.example) і виконати
 #   docker compose up --build
 # Паролі та імена береться тільки з .env, у цьому файлі їх немає.
 name: traveler_api
 
+# Спільні налаштування для master і репліки
+x-postgres-common: &postgres-common
+  image: postgres:18-alpine
+  restart: unless-stopped
+  environment:
+    POSTGRES_DB: ${DB_NAME:?DB_NAME is not set in .env}
+    POSTGRES_USER: ${DB_USER:?DB_USER is not set in .env}
+    POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set in .env}
+    POSTGRES_INITDB_ARGS: "--encoding=UTF-8"
+  # параметри для логічної реплікації
+  command:
+    - "postgres"
+    - "-c"
+    - "listen_addresses=*"
+    - "-c"
+    - "wal_level=logical"
+    - "-c"
+    - "max_replication_slots=10"
+    - "-c"
+    - "max_wal_senders=10"
+    - "-c"
+    - "max_logical_replication_workers=4"
+    - "-c"
+    - "max_worker_processes=10"
+  networks:
+    - traveler_network
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 30s
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 1G
+      reservations:
+        cpus: "0.5"
+        memory: 512M
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp
+    - /var/run/postgresql
+
 services:
-  # База даних PostgreSQL 18. Схема створюється з docs/schema.sql при першому запуску
+  # Publisher (master). Сюди пише API.
+  # Скрипти з db/ виконуються тільки на порожній БД (перший запуск)
   postgres:
-    image: postgres:18-alpine
+    <<: *postgres-common
     container_name: traveler_db
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${DB_NAME:?DB_NAME is not set in .env}
-      POSTGRES_USER: ${DB_USER:?DB_USER is not set in .env}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set in .env}
-      POSTGRES_INITDB_ARGS: "--encoding=UTF-8"
     volumes:
       # іменований том, дані не зникають після docker compose down
       - pgdata:/var/lib/postgresql
-      # скрипти з docker-entrypoint-initdb.d виконуються тільки на порожній БД
-      - ./docs/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/replications/publisher:/docker-entrypoint-replications:ro
+      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
     ports:
       # 5433 на хості, щоб не конфліктувати з локальним PostgreSQL на 5432
       - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
-    networks:
-      - traveler_network
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 1G
-        reservations:
-          cpus: "0.5"
-          memory: 512M
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    security_opt:
-      - no-new-privileges:true
-    tmpfs:
-      - /tmp
-      - /var/run/postgresql
+
+  # Subscriber (репліка). Отримує зміни з master через логічну реплікацію
+  postgres_sub:
+    <<: *postgres-common
+    container_name: traveler_db_replica
+    volumes:
+      - pgdata_replica:/var/lib/postgresql
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/replications/subscriber:/docker-entrypoint-replications:ro
+      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "55432:5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # Traveler API (Node.js + Express), образ збирається з Dockerfile
   web:
@@ -104,8 +140,10 @@ services:
       - /tmp
 
 volumes:
-  # дані PostgreSQL
+  # дані PostgreSQL (master)
   pgdata:
+  # дані репліки
+  pgdata_replica:
 
 networks:
   traveler_network:

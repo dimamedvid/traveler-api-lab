@@ -11,6 +11,7 @@ docker-compose*.yml
 .dockerignore
 tests
 docs
+db
 *.md
 .vscode
 .idea
