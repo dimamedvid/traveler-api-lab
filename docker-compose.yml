@@ -16,6 +16,8 @@ x-postgres-common: &postgres-common
     # користувач для реплікації, теж тільки з .env
     REPL_USER: ${REPL_USER:?REPL_USER is not set in .env}
     REPL_PASSWORD: ${REPL_PASSWORD:?REPL_PASSWORD is not set in .env}
+    # з якої мережі можна підключатись до бази (див. db/replications/common/600_pg_hba.sh)
+    DB_ALLOWED_SUBNET: ${DOCKER_SUBNET:-172.30.10.0/24}
   # параметри для логічної реплікації
   command:
     - "postgres"
@@ -31,6 +33,8 @@ x-postgres-common: &postgres-common
     - "max_logical_replication_workers=4"
     - "-c"
     - "max_worker_processes=10"
+    - "-c"
+    - "password_encryption=scram-sha-256"
   networks:
     - traveler_network
   healthcheck:
@@ -70,9 +74,8 @@ services:
       - ./db/migrations:/docker-entrypoint-migrations:ro
       - ./db/replications/publisher:/docker-entrypoint-replications:ro
       - ./db/replications/common:/docker-entrypoint-initdb.d:ro
-    ports:
-      # 5433 на хості, щоб не конфліктувати з локальним PostgreSQL на 5432
-      - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
+    # порти бази назовні не відкриваємо, API ходить до неї всередині мережі compose.
+    # Для розробки порти є в docker-compose.dev.yml (тільки 127.0.0.1)
 
   # Subscriber (репліка). Отримує зміни з master через логічну реплікацію
   postgres_sub:
@@ -83,8 +86,6 @@ services:
       - ./db/migrations:/docker-entrypoint-migrations:ro
       - ./db/replications/subscriber:/docker-entrypoint-replications:ro
       - ./db/replications/common:/docker-entrypoint-initdb.d:ro
-    ports:
-      - "55432:5432"
     depends_on:
       postgres:
         condition: service_healthy
@@ -110,7 +111,8 @@ services:
       NODE_ENV: production
       PORT: 4567
     ports:
-      - "${APP_PORT:-4567}:4567"
+      # API доступний тільки з цього комп'ютера
+      - "127.0.0.1:${APP_PORT:-4567}:4567"
     depends_on:
       postgres:
         condition: service_healthy
@@ -151,3 +153,7 @@ volumes:
 networks:
   traveler_network:
     driver: bridge
+    # фіксована підмережа, щоб обмежити доступ у pg_hba.conf
+    ipam:
+      config:
+        - subnet: ${DOCKER_SUBNET:-172.30.10.0/24}

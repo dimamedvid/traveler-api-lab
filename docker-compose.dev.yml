@@ -12,3 +12,12 @@ services:
     read_only: false
     volumes:
       - ./src:/app/src:ro
+
+  # Порти бази тільки для розробки і тільки на 127.0.0.1 (psql, DBeaver з цього комп'ютера)
+  postgres:
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
+
+  postgres_sub:
+    ports:
+      - "127.0.0.1:${DB_REPLICA_HOST_PORT:-55432}:5432"
