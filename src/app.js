@@ -1,11 +1,16 @@
 const express = require("express");
 const shards = require("./db/shards");
+const { metricsMiddleware, metricsHandler } = require("./metrics");
 const travelPlansRoutes = require("./routes/travelPlans.routes");
 const locationsRoutes = require("./routes/locations.routes");
 
 const app = express();
 
+app.use(metricsMiddleware);
 app.use(express.json());
+
+// метрики для Prometheus
+app.get("/metrics", metricsHandler);
 
 app.get("/health", async (req, res) => {
   try {
