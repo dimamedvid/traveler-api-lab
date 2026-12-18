@@ -23,6 +23,8 @@ COPY --chown=node:node package.json ./
 COPY --chown=node:node src ./src
 # mapping.json: адреси 16 БД шардів
 COPY --chown=node:node config ./config
+# CLI для SQL скриптів на всіх 16 БД
+COPY --chown=node:node tools ./tools
 
 # Запускаємо не від root, а від вбудованого користувача node (uid 1000)
 USER node
