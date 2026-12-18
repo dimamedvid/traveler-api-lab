@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Показує, скільки планів і локацій лежить у кожній з 16 БД,
+// Показує, скільки планів і локацій (з JSONB) лежить у кожній з 16 БД,
 // і перевіряє, що останній символ id збігається з БД (рядок "wrong" має бути 0).
 //
 //   docker compose -f docker-compose.shard.yml exec web node tools/shard-stats.js
@@ -27,9 +27,11 @@ async function stats(key) {
       `
       SELECT
         (SELECT count(*) FROM travel_plans) AS plans,
-        (SELECT count(*) FROM locations) AS locations,
+        (SELECT COALESCE(sum(jsonb_array_length(locations)), 0) FROM travel_plans) AS locations,
         (SELECT count(*) FROM travel_plans WHERE right(id::text, 1) <> $1)
-          + (SELECT count(*) FROM locations WHERE right(id::text, 1) <> $1) AS wrong
+          + (SELECT count(*)
+             FROM travel_plans, jsonb_array_elements(locations) AS l
+             WHERE right(l ->> 'id', 1) <> $1) AS wrong
       `,
       [key]
     );

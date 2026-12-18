@@ -1,5 +1,12 @@
 
 const shards = require("../db/shards");
+const { formatLocation } = require("./locations.controller");
+
+// усі колонки плану, крім JSONB з локаціями: список і відповіді на запис віддають план без локацій
+const PLAN_COLUMNS = `
+  id, title, description, start_date, end_date,
+  budget, currency, is_public, version, created_at, updated_at
+`;
 
 function formatTravelPlan(plan) {
   return {
@@ -138,7 +145,7 @@ async function createTravelPlan(req, res) {
         is_public
       )
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-      RETURNING *;
+      RETURNING ${PLAN_COLUMNS};
       `,
       [
         id,
@@ -166,20 +173,11 @@ async function createTravelPlan(req, res) {
 }
 
 async function getTravelPlan(req, res) {
-  let client;
-  let inTransaction = false;
-
   try {
     const { id } = req.params;
 
-    client = await shards.poolFor(id).connect();
-
-    await client.query(
-      "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
-    );
-    inTransaction = true;
-
-    const planResult = await client.query(
+    // локації лежать у тому ж рядку, тому досить одного SELECT без транзакції
+    const result = await shards.poolFor(id).query(
       `
       SELECT *
       FROM travel_plans
@@ -188,73 +186,26 @@ async function getTravelPlan(req, res) {
       [id]
     );
 
-    if (planResult.rows.length === 0) {
-      await client.query("ROLLBACK");
-      inTransaction = false;
-
+    if (result.rows.length === 0) {
       return res.status(404).json({
         error: "Travel plan not found"
       });
     }
 
-    const locationsResult = await client.query(
-      `
-      SELECT *
-      FROM locations
-      WHERE travel_plan_id = $1
-      ORDER BY visit_order ASC;
-      `,
-      [id]
+    const plan = formatTravelPlan(result.rows[0]);
+
+    plan.locations = plan.locations.map(
+      (location) => formatLocation(location, id)
     );
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    const plan = formatTravelPlan(planResult.rows[0]);
-
-    plan.locations = locationsResult.rows.map((location) => ({
-      ...location,
-
-      latitude:
-        location.latitude !== null
-          ? Number(location.latitude)
-          : null,
-
-      longitude:
-        location.longitude !== null
-          ? Number(location.longitude)
-          : null,
-
-      budget:
-        location.budget !== null
-          ? Number(location.budget)
-          : null
-    }));
 
     return res.status(200).json(plan);
 
   } catch (error) {
-    if (client && inTransaction) {
-      try {
-        await client.query("ROLLBACK");
-      } catch (rollbackError) {
-        console.error(
-          "Get travel plan rollback error:",
-          rollbackError
-        );
-      }
-    }
-
     console.error("Get travel plan error:", error);
 
     return res.status(500).json({
       error: "Internal server error"
     });
-
-  } finally {
-    if (client) {
-      client.release();
-    }
   }
 }
 
@@ -265,7 +216,7 @@ async function getTravelPlans(req, res) {
       shards.pools.map((pool) =>
         pool.query(
           `
-          SELECT *
+          SELECT ${PLAN_COLUMNS}
           FROM travel_plans
           ORDER BY created_at DESC;
           `
@@ -411,7 +362,7 @@ async function updateTravelPlan(req, res) {
         version = version + 1
       WHERE id = $8
         AND version = $9
-      RETURNING *;
+      RETURNING ${PLAN_COLUMNS};
       `,
       [
         title ?? null,

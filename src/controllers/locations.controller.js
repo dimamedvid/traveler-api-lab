@@ -1,23 +1,11 @@
 
 const shards = require("../db/shards");
 
-function formatLocation(location) {
+// у JSONB числа вже числа; travel_plan_id не зберігаємо в кожній локації, а додаємо у відповідь
+function formatLocation(location, planId) {
   return {
     ...location,
-    latitude:
-      location.latitude !== null
-        ? Number(location.latitude)
-        : null,
-
-    longitude:
-      location.longitude !== null
-        ? Number(location.longitude)
-        : null,
-
-    budget:
-      location.budget !== null
-        ? Number(location.budget)
-        : null
+    travel_plan_id: planId
   };
 }
 
@@ -105,13 +93,21 @@ function validateLocation(data) {
   return null;
 }
 
+// дата як рядок ISO, щоб у JSONB усі дати мали однаковий вигляд
+function toIso(value) {
+  return value !== undefined && value !== null
+    ? new Date(value).toISOString()
+    : null;
+}
+
+// умова для GIN індексу: план, у масиві якого є локація з таким id
+function containsLocation(id) {
+  return JSON.stringify([{ id }]);
+}
+
 async function createLocation(req, res) {
-  const { id } = req.params;
-
-  // локація лежить у тій самій БД, що і її план
-  const client = await shards.poolFor(id).connect();
-
   try {
+    const { id } = req.params;
 
     const validationError = validateLocation(req.body);
 
@@ -121,231 +117,179 @@ async function createLocation(req, res) {
       });
     }
 
-    const {
-      name,
-      address,
-      latitude,
-      longitude,
-      arrival_date,
-      departure_date,
-      budget,
-      notes
-    } = req.body;
+    const location = {
+      // останній символ id локації такий самий, як у плану
+      id: shards.newId(shards.shardKey(id)),
+      name: req.body.name,
+      address: req.body.address ?? null,
+      latitude: req.body.latitude ?? null,
+      longitude: req.body.longitude ?? null,
+      arrival_date: toIso(req.body.arrival_date),
+      departure_date: toIso(req.body.departure_date),
+      budget: req.body.budget ?? null,
+      notes: req.body.notes ?? null,
+      version: 1,
+      created_at: new Date().toISOString()
+    };
 
-    await client.query("BEGIN");
-
-    const planResult = await client.query(
+    // один UPDATE: рядок плану блокується, visit_order = max + 1 рахується з того ж масиву,
+    // тому дві паралельні вставки не отримають однаковий номер
+    const result = await shards.poolFor(id).query(
       `
-      SELECT id
-      FROM travel_plans
+      UPDATE travel_plans
+      SET locations = locations || jsonb_build_array(
+        $2::jsonb || jsonb_build_object(
+          'visit_order',
+          COALESCE(
+            (SELECT MAX((l ->> 'visit_order')::int)
+             FROM jsonb_array_elements(locations) AS l),
+            0
+          ) + 1
+        )
+      )
       WHERE id = $1
-      FOR UPDATE;
+      RETURNING locations -> -1 AS location;
       `,
-      [id]
+      [id, JSON.stringify(location)]
     );
 
-    if (planResult.rows.length === 0) {
-      await client.query("ROLLBACK");
-
+    if (result.rows.length === 0) {
       return res.status(404).json({
         error: "Travel plan not found"
       });
     }
 
-    const result = await client.query(
-      `
-      INSERT INTO locations (
-        id,
-        travel_plan_id,
-        name,
-        address,
-        latitude,
-        longitude,
-        arrival_date,
-        departure_date,
-        budget,
-        notes
-      )
-      VALUES (
-        $1, $2, $3, $4, $5,
-        $6, $7, $8, $9, $10
-      )
-      RETURNING *;
-      `,
-      [
-        // останній символ id локації такий самий, як у плану
-        shards.newId(shards.shardKey(id)),
-        id,
-        name,
-        address ?? null,
-        latitude ?? null,
-        longitude ?? null,
-        arrival_date ?? null,
-        departure_date ?? null,
-        budget ?? null,
-        notes ?? null
-      ]
-    );
-
-    await client.query("COMMIT");
-
     return res
       .status(201)
-      .json(formatLocation(result.rows[0]));
+      .json(formatLocation(result.rows[0].location, id));
 
   } catch (error) {
-    await client.query("ROLLBACK");
-
     console.error("Create location error:", error);
 
     return res.status(500).json({
       error: "Internal server error"
     });
-  } finally {
-    client.release();
   }
 }
 
 async function updateLocation(req, res) {
+  const { id } = req.params;
+  const { version } = req.body;
+
+  if (!Number.isInteger(version) || version <= 0) {
+    return res.status(400).json({
+      error: "Validation error: Version must be a positive integer"
+    });
+  }
+
+  const client = await shards.poolFor(id).connect();
+  let inTransaction = false;
+
   try {
-    const { id } = req.params;
-    const { version } = req.body;
-    const pool = shards.poolFor(id);
+    await client.query("BEGIN");
+    inTransaction = true;
 
-    if (!Number.isInteger(version) || version <= 0) {
-      return res.status(400).json({
-        error: "Validation error: Version must be a positive integer"
-      });
-    }
-
-    const existingResult = await pool.query(
-      `SELECT * FROM locations WHERE id = $1;`,
-      [id]
+    // блокуємо рядок плану, у якому лежить ця локація
+    const planResult = await client.query(
+      `
+      SELECT id, locations
+      FROM travel_plans
+      WHERE locations @> $1::jsonb
+      FOR UPDATE;
+      `,
+      [containsLocation(id)]
     );
 
-    if (existingResult.rows.length === 0) {
+    if (planResult.rows.length === 0) {
+      await client.query("ROLLBACK");
+      inTransaction = false;
+
       return res.status(404).json({
         error: "Location not found"
       });
     }
 
-    const existing = existingResult.rows[0];
+    const plan = planResult.rows[0];
+    const index = plan.locations.findIndex((l) => l.id === id);
+    const existing = plan.locations[index];
+
+    const pick = (field) =>
+      req.body[field] !== undefined ? req.body[field] : existing[field];
 
     const updatedData = {
-      name:
-        req.body.name !== undefined
-          ? req.body.name
-          : existing.name,
-
-      address:
-        req.body.address !== undefined
-          ? req.body.address
-          : existing.address,
-
-      latitude:
-        req.body.latitude !== undefined
-          ? req.body.latitude
-          : existing.latitude !== null
-            ? Number(existing.latitude)
-            : null,
-
-      longitude:
-        req.body.longitude !== undefined
-          ? req.body.longitude
-          : existing.longitude !== null
-            ? Number(existing.longitude)
-            : null,
-
-      arrival_date:
-        req.body.arrival_date !== undefined
-          ? req.body.arrival_date
-          : existing.arrival_date,
-
-      departure_date:
-        req.body.departure_date !== undefined
-          ? req.body.departure_date
-          : existing.departure_date,
-
-      budget:
-        req.body.budget !== undefined
-          ? req.body.budget
-          : existing.budget !== null
-            ? Number(existing.budget)
-            : null,
-
-      notes:
-        req.body.notes !== undefined
-          ? req.body.notes
-          : existing.notes
+      name: pick("name"),
+      address: pick("address"),
+      latitude: pick("latitude"),
+      longitude: pick("longitude"),
+      arrival_date: pick("arrival_date"),
+      departure_date: pick("departure_date"),
+      budget: pick("budget"),
+      notes: pick("notes")
     };
 
     const validationError = validateLocation(updatedData);
 
     if (validationError) {
+      await client.query("ROLLBACK");
+      inTransaction = false;
+
       return res.status(400).json({
         error: `Validation error: ${validationError}`
       });
     }
 
-    const result = await pool.query(
-      `
-      UPDATE locations
-      SET
-        name = $1,
-        address = $2,
-        latitude = $3,
-        longitude = $4,
-        arrival_date = $5,
-        departure_date = $6,
-        budget = $7,
-        notes = $8,
-        version = version + 1
-      WHERE id = $9
-        AND version = $10
-      RETURNING *;
-      `,
-      [
-        updatedData.name,
-        updatedData.address,
-        updatedData.latitude,
-        updatedData.longitude,
-        updatedData.arrival_date,
-        updatedData.departure_date,
-        updatedData.budget,
-        updatedData.notes,
-        id,
-        version
-      ]
-    );
-
-    if (result.rows.length === 0) {
-      const currentResult = await pool.query(
-        `SELECT version FROM locations WHERE id = $1;`,
-        [id]
-      );
-
-      if (currentResult.rows.length === 0) {
-        return res.status(404).json({
-          error: "Location not found"
-        });
-      }
+    // оптимістичне блокування як і раніше: версія з запиту має збігатися з поточною
+    if (existing.version !== version) {
+      await client.query("ROLLBACK");
+      inTransaction = false;
 
       return res.status(409).json({
         error: "Conflict: location was modified by another request",
-        current_version: currentResult.rows[0].version
+        current_version: existing.version
       });
     }
 
+    const updated = {
+      ...existing,
+      ...updatedData,
+      arrival_date: toIso(updatedData.arrival_date),
+      departure_date: toIso(updatedData.departure_date),
+      version: existing.version + 1
+    };
+
+    await client.query(
+      `
+      UPDATE travel_plans
+      SET locations = jsonb_set(locations, $2::text[], $3::jsonb)
+      WHERE id = $1;
+      `,
+      [plan.id, [String(index)], JSON.stringify(updated)]
+    );
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
     return res
       .status(200)
-      .json(formatLocation(result.rows[0]));
+      .json(formatLocation(updated, plan.id));
 
   } catch (error) {
+    if (inTransaction) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Update location rollback error:", rollbackError);
+      }
+    }
+
     console.error("Update location error:", error);
 
     return res.status(500).json({
       error: "Internal server error"
     });
+
+  } finally {
+    client.release();
   }
 }
 
@@ -353,13 +297,19 @@ async function deleteLocation(req, res) {
   try {
     const { id } = req.params;
 
+    // збираємо масив заново без цієї локації, порядок решти не змінюється
     const result = await shards.poolFor(id).query(
       `
-      DELETE FROM locations
-      WHERE id = $1
+      UPDATE travel_plans
+      SET locations = (
+        SELECT COALESCE(jsonb_agg(l ORDER BY n), '[]'::jsonb)
+        FROM jsonb_array_elements(locations) WITH ORDINALITY AS x(l, n)
+        WHERE l ->> 'id' <> $2
+      )
+      WHERE locations @> $1::jsonb
       RETURNING id;
       `,
-      [id]
+      [containsLocation(id), id]
     );
 
     if (result.rows.length === 0) {
@@ -380,6 +330,7 @@ async function deleteLocation(req, res) {
 }
 
 module.exports = {
+  formatLocation,
   createLocation,
   updateLocation,
   deleteLocation
