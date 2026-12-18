@@ -18,6 +18,14 @@ for db in $SHARD_DBS; do
   done
 done
 
+# користувач для postgres_exporter (моніторинг): тільки читання статистики (pg_monitor)
+if [ -n "${MONITOR_PASSWORD:-}" ]; then
+  psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
+    -v pass="$MONITOR_PASSWORD" <<'SQL'
+CREATE ROLE monitor LOGIN PASSWORD :'pass' IN ROLE pg_monitor;
+SQL
+fi
+
 # тільки БД шардів і тільки з мережі docker compose
 dbs=$(echo "$SHARD_DBS" | tr ' ' ',')
 {
@@ -26,6 +34,7 @@ dbs=$(echo "$SHARD_DBS" | tr ' ' ',')
   echo "host    all       all   127.0.0.1/32  scram-sha-256"
   echo "host    all       all   ::1/128       scram-sha-256"
   echo "host    ${dbs}  ${POSTGRES_USER}  ${DB_ALLOWED_SUBNET}  scram-sha-256"
+  echo "host    postgres  monitor  ${DB_ALLOWED_SUBNET}  scram-sha-256"
 } > "${PGDATA}/pg_hba.conf"
 
 echo "pg_hba.conf replaced"

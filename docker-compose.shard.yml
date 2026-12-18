@@ -15,6 +15,8 @@ x-postgres-shard: &postgres-shard
     POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set in .env}
     POSTGRES_INITDB_ARGS: "--encoding=UTF-8"
     DB_ALLOWED_SUBNET: ${SHARD_SUBNET:-172.30.20.0/24}
+    # пароль користувача monitor для postgres_exporter (docker-compose.monitoring.yml)
+    MONITOR_PASSWORD: ${MONITOR_PASSWORD:-}
   command:
     - "postgres"
     - "-c"

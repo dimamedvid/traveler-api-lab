@@ -1,0 +1,42 @@
+# Правила алертів. Стан видно в Prometheus (Alerts) і на дашборді Grafana
+groups:
+  - name: traveler
+    rules:
+      - alert: ApiDown
+        expr: up{job="traveler_api"} == 0
+        for: 15s
+        labels: { severity: critical }
+        annotations:
+          summary: "Traveler API не відповідає на /metrics"
+
+      - alert: PostgresNodeDown
+        expr: pg_up == 0 or up{job="postgres"} == 0
+        for: 15s
+        labels: { severity: critical }
+        annotations:
+          summary: "Вузол {{ $labels.node }} недоступний"
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_request_duration_seconds_count{status=~"5.."}[1m]))
+            / sum(rate(http_request_duration_seconds_count[1m])) > 0.01
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "Більше 1% відповідей 5xx"
+
+      - alert: SlowRequests
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket[1m]))) > 0.5
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 часу відповіді більше 500 мс"
+
+      - alert: DbPoolWaiting
+        expr: max(db_pool_connections{state="waiting"}) > 0
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "Запити чекають вільне з'єднання в пулі pg"
