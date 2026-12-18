@@ -1,5 +1,5 @@
 
-const pool = require("../db/database");
+const shards = require("../db/shards");
 
 function formatTravelPlan(plan) {
   return {
@@ -122,9 +122,13 @@ async function createTravelPlan(req, res) {
       is_public
     } = req.body;
 
-    const result = await pool.query(
+    // шард визначає останній символ id, тому id генеруємо до INSERT
+    const id = shards.newId();
+
+    const result = await shards.poolFor(id).query(
       `
       INSERT INTO travel_plans (
+        id,
         title,
         description,
         start_date,
@@ -133,10 +137,11 @@ async function createTravelPlan(req, res) {
         currency,
         is_public
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING *;
       `,
       [
+        id,
         title,
         description ?? null,
         start_date ?? null,
@@ -167,7 +172,7 @@ async function getTravelPlan(req, res) {
   try {
     const { id } = req.params;
 
-    client = await pool.connect();
+    client = await shards.poolFor(id).connect();
 
     await client.query(
       "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
@@ -255,15 +260,23 @@ async function getTravelPlan(req, res) {
 
 async function getTravelPlans(req, res) {
   try {
-    const result = await pool.query(
-      `
-      SELECT *
-      FROM travel_plans
-      ORDER BY created_at DESC;
-      `
+    // плани лежать у 16 БД: питаємо всі паралельно і зливаємо результат
+    const results = await Promise.all(
+      shards.pools.map((pool) =>
+        pool.query(
+          `
+          SELECT *
+          FROM travel_plans
+          ORDER BY created_at DESC;
+          `
+        )
+      )
     );
 
-    const plans = result.rows.map(formatTravelPlan);
+    const plans = results
+      .flatMap((result) => result.rows)
+      .sort((a, b) => b.created_at - a.created_at)
+      .map(formatTravelPlan);
 
     return res.status(200).json(plans);
 
@@ -382,6 +395,8 @@ async function updateTravelPlan(req, res) {
       version
     } = req.body;
 
+    const pool = shards.poolFor(id);
+
     const result = await pool.query(
       `
       UPDATE travel_plans
@@ -450,7 +465,7 @@ async function deleteTravelPlan(req, res) {
   try {
     const { id } = req.params;
 
-    const result = await pool.query(
+    const result = await shards.poolFor(id).query(
       `
       DELETE FROM travel_plans
       WHERE id = $1

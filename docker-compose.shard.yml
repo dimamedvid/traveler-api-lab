@@ -1,0 +1,160 @@
+# Traveler API з шардингом на рівні додатку:
+# 4 вузли PostgreSQL (postgres_00..postgres_03), на кожному по 4 БД,
+# разом 16 БД db_0..db_f. Яка БД потрібна, додаток визначає за останнім
+# символом UUID плану (config/mapping.json).
+# Запуск (окремо від основного docker-compose.yml):
+#   docker compose -f docker-compose.shard.yml up --build
+name: traveler_shard
+
+x-postgres-shard: &postgres-shard
+  image: postgres:18-alpine
+  restart: unless-stopped
+  environment: &shard-env
+    POSTGRES_DB: postgres
+    POSTGRES_USER: ${DB_USER:?DB_USER is not set in .env}
+    POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set in .env}
+    POSTGRES_INITDB_ARGS: "--encoding=UTF-8"
+    DB_ALLOWED_SUBNET: ${SHARD_SUBNET:-172.30.20.0/24}
+  command:
+    - "postgres"
+    - "-c"
+    - "listen_addresses=*"
+    - "-c"
+    - "password_encryption=scram-sha-256"
+    # для двофазного коміту в tools/sql-all.js (PREPARE TRANSACTION)
+    - "-c"
+    - "max_prepared_transactions=20"
+  networks:
+    - shard_network
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d postgres"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 30s
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 1G
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp
+    - /var/run/postgresql
+
+services:
+  postgres_00:
+    <<: *postgres-shard
+    container_name: traveler_shard_00
+    environment:
+      <<: *shard-env
+      SHARD_DBS: "db_0 db_1 db_2 db_3"
+    volumes:
+      - shard00:/var/lib/postgresql
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/sharding:/docker-entrypoint-initdb.d:ro
+
+  postgres_01:
+    <<: *postgres-shard
+    container_name: traveler_shard_01
+    environment:
+      <<: *shard-env
+      SHARD_DBS: "db_4 db_5 db_6 db_7"
+    volumes:
+      - shard01:/var/lib/postgresql
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/sharding:/docker-entrypoint-initdb.d:ro
+
+  postgres_02:
+    <<: *postgres-shard
+    container_name: traveler_shard_02
+    environment:
+      <<: *shard-env
+      SHARD_DBS: "db_8 db_9 db_a db_b"
+    volumes:
+      - shard02:/var/lib/postgresql
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/sharding:/docker-entrypoint-initdb.d:ro
+
+  postgres_03:
+    <<: *postgres-shard
+    container_name: traveler_shard_03
+    environment:
+      <<: *shard-env
+      SHARD_DBS: "db_c db_d db_e db_f"
+    volumes:
+      - shard03:/var/lib/postgresql
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/sharding:/docker-entrypoint-initdb.d:ro
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: traveler-api:shard
+    container_name: traveler_shard_api
+    restart: unless-stopped
+    init: true
+    environment:
+      # з цим файлом додаток працює з 16 БД, без нього з однією (DB_HOST)
+      SHARD_MAPPING_FILE: /app/config/mapping.json
+      # розмір пулу для кожної з 16 БД
+      SHARD_POOL_MAX: ${SHARD_POOL_MAX:-5}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      NODE_ENV: production
+      PORT: 4567
+    ports:
+      - "127.0.0.1:${APP_PORT:-4567}:4567"
+    depends_on:
+      postgres_00:
+        condition: service_healthy
+      postgres_01:
+        condition: service_healthy
+      postgres_02:
+        condition: service_healthy
+      postgres_03:
+        condition: service_healthy
+    networks:
+      - shard_network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:4567/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+volumes:
+  shard00:
+  shard01:
+  shard02:
+  shard03:
+
+networks:
+  shard_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${SHARD_SUBNET:-172.30.20.0/24}

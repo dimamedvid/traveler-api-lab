@@ -1,5 +1,5 @@
 const express = require("express");
-const pool = require("./db/database");
+const shards = require("./db/shards");
 const travelPlansRoutes = require("./routes/travelPlans.routes");
 const locationsRoutes = require("./routes/locations.routes");
 
@@ -9,11 +9,12 @@ app.use(express.json());
 
 app.get("/health", async (req, res) => {
   try {
-    await pool.query("SELECT 1");
+    await Promise.all(shards.pools.map((pool) => pool.query("SELECT 1")));
 
     res.status(200).json({
       status: "ok",
-      database: "connected"
+      database: "connected",
+      databases: shards.pools.length
     });
   } catch (error) {
     console.error("Database health check failed:", error);

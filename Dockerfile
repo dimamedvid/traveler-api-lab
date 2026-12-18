@@ -21,6 +21,8 @@ ENV NODE_ENV=production \
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json ./
 COPY --chown=node:node src ./src
+# mapping.json: адреси 16 БД шардів
+COPY --chown=node:node config ./config
 
 # Запускаємо не від root, а від вбудованого користувача node (uid 1000)
 USER node

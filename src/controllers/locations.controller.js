@@ -1,5 +1,5 @@
 
-const pool = require("../db/database");
+const shards = require("../db/shards");
 
 function formatLocation(location) {
   return {
@@ -106,10 +106,12 @@ function validateLocation(data) {
 }
 
 async function createLocation(req, res) {
-  const client = await pool.connect();
+  const { id } = req.params;
+
+  // локація лежить у тій самій БД, що і її план
+  const client = await shards.poolFor(id).connect();
 
   try {
-    const { id } = req.params;
 
     const validationError = validateLocation(req.body);
 
@@ -153,6 +155,7 @@ async function createLocation(req, res) {
     const result = await client.query(
       `
       INSERT INTO locations (
+        id,
         travel_plan_id,
         name,
         address,
@@ -165,11 +168,13 @@ async function createLocation(req, res) {
       )
       VALUES (
         $1, $2, $3, $4, $5,
-        $6, $7, $8, $9
+        $6, $7, $8, $9, $10
       )
       RETURNING *;
       `,
       [
+        // останній символ id локації такий самий, як у плану
+        shards.newId(shards.shardKey(id)),
         id,
         name,
         address ?? null,
@@ -205,6 +210,7 @@ async function updateLocation(req, res) {
   try {
     const { id } = req.params;
     const { version } = req.body;
+    const pool = shards.poolFor(id);
 
     if (!Number.isInteger(version) || version <= 0) {
       return res.status(400).json({
@@ -347,7 +353,7 @@ async function deleteLocation(req, res) {
   try {
     const { id } = req.params;
 
-    const result = await pool.query(
+    const result = await shards.poolFor(id).query(
       `
       DELETE FROM locations
       WHERE id = $1
